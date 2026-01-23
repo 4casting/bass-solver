@@ -7,14 +7,14 @@ import plotly.graph_objects as go
 # --- SEITEN KONFIGURATION ---
 st.set_page_config(page_title="Bass Model Solver & Simulation", layout="wide")
 
-st.title("📊 Synthetisches Bass-Modell: Solver & Simulation")
+st.title("Synthetisches Bass-Modell: Solver & Simulation")
 st.markdown("""
 Dieses Tool dient der **Kalibrierung und Simulation** von Diffusionsparametern für B2B-Markteintrittsstrategien.
 Es basiert auf dem erweiterten Bass-Modell mit Retention-Komponente.
 """)
 
 # --- GLOSSAR & METHODIK (EXPANDER) ---
-with st.expander("ℹ️  Methodik, Formel und Glossar anzeigen"):
+with st.expander("Methodik, Formel und Glossar anzeigen"):
     st.markdown("""
     ### 1. Das Modell
     Das Modell nutzt die **Synthesized Discrete Growth Formula**, um wiederkehrende Umsätze und Churn abzubilden.
@@ -317,3 +317,4 @@ if st.button("🎲 Simulation starten"):
     col_res1, col_res2 = st.columns(2)
     col_res1.metric("Erwartungswert (Jahr X)", f"{final_mean:,.0f}")
     col_res2.metric("Risiko-Range (Min-Max 90%)", f"{p05[-1]:,.0f} - {p95[-1]:,.0f}")
+
