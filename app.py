@@ -4,63 +4,86 @@ import numpy as np
 from scipy.optimize import minimize
 import plotly.graph_objects as go
 
-# --- SEITEN KONFIGURATION ---
+# ==============================================================================
+# 0. SEITEN KONFIGURATION & GLOSSAR
+# ==============================================================================
 st.set_page_config(page_title="Bass Model: Solver & Simulation Unified", layout="wide")
 
 st.title("📊 Synthetisches Bass-Modell: Analyse & Prognose")
 st.markdown("""
-Dieses Tool kombiniert **Parameter-Schätzung (Solver)** mit **Risiko-Analyse (Monte Carlo)** in einer Ansicht.
+Dieses Tool dient der **Kalibrierung (Solver)** und **Risiko-Analyse (Monte Carlo)** von Markteintrittsstrategien im B2B-Umfeld.
+Es kombiniert historische Daten mit stochastischen Zukunftsszenarien.
 """)
 
-# --- GLOSSAR & METHODIK ---
-with st.expander("ℹ️  Erklärung der Metriken & Formel"):
+# --- GLOSSAR (Ausklappbar) ---
+with st.expander("ℹ️  Definitionen, Formel & Abkürzungen anzeigen"):
     st.markdown("""
-    **Das Modell (Synthesized Bass with Churn):**
+    ### 1. Das mathematische Modell
+    Das Modell erweitert das klassische Bass-Diffusionsmodell (1969) um eine **Retention-Komponente**, um die Kundenbasis (Active Base) unter Berücksichtigung von Churn zu berechnen.
     """)
-    st.latex(r"""N(t) = N(t-1) \cdot (1 - C) + \left( p + q \cdot \frac{N(t-1)}{M} \right) \cdot (M - N(t-1))""")
+    st.latex(r"""
+    N(t) = \underbrace{N(t-1) \cdot (1 - C)}_{\text{Bestand (Retention)}} + \underbrace{\left( p + q \cdot \frac{N(t-1)}{M} \right) \cdot (M - N(t-1))}_{\text{Neuakquise (Acquisition)}}
+    """)
     st.markdown("""
-    **Abkürzungen:**
-    * **RMSE (Root Mean Squared Error):** Die durchschnittliche Abweichung der Modell-Linie von deinen echten Datenpunkten. Je niedriger, desto besser der Fit.
-    * **p (Innovation):** Externe Käufe (Werbung).
-    * **q (Imitation):** Interne Käufe (Viralität/Mundpropaganda).
-    * **MCS (Monte Carlo Simulation):** Wir berechnen 1.000 mögliche Zukünfte basierend auf Parameter-Schwankungen. Der farbige Bereich zeigt, wo 90% der Ergebnisse landen.
+    ### 2. Glossar der Variablen
+    * **$N(t)$ (Active Base):** Die Anzahl der aktiven Kunden am Ende der Periode.
+    * **$M$ (Marktpotenzial):** "Serviceable Obtainable Market". Die theoretische Obergrenze.
+    * **$C$ (Churn Rate):** Die Abwanderungsquote pro Periode (z.B. $0.10 = 10\%$).
+    * **$p$ (Innovation):** Koeffizient für externe Einflüsse (Werbung/Initialkäufe).
+    * **$q$ (Imitation):** Koeffizient für interne Einflüsse (Mundpropaganda/Viralität).
+    
+    ### 3. Statistische Gütekriterien
+    * **SSE (Sum of Squared Errors):** Die Summe der quadrierten Abweichungen. Dies ist der Wert, den der Solver minimiert.
+    * **RMSE (Root Mean Squared Error):** Die durchschnittliche Abweichung der Modell-Linie von den echten Datenpunkten. 
+      * *Beispiel:* Ein RMSE von 50 bedeutet, das Modell liegt im Schnitt um 50 Kunden daneben.
+    * **95% CI (Confidence Interval):** Der "Risiko-Trichter". In der Simulation landen 95% aller möglichen Zukunftsszenarien in diesem Bereich.
     """)
 
 st.markdown("---")
 
 # ==============================================================================
-# 1. SETUP & PARAMETER (SIDEBAR)
+# 1. PARAMETER EINGABE (SIDEBAR)
 # ==============================================================================
 st.sidebar.header("1. Globale Parameter")
 
 M = st.sidebar.number_input(
     "Marktpotenzial (M)", 
     min_value=100.0, value=100000.0, step=1000.0,
-    help="Obergrenze des Marktes."
+    help="Die maximale Anzahl an Kunden, die der Markt hergibt."
 )
 
 C = st.sidebar.number_input(
     "Churn Rate (C)", 
     min_value=0.0, max_value=1.0, value=0.10, step=0.01, format="%.2f",
-    help="Abwanderungsquote pro Periode."
+    help="Prozentsatz der Kunden, die pro Periode abwandern."
 )
 
-N0 = st.sidebar.number_input("Startwert (N0)", value=0.0)
+N0 = st.sidebar.number_input(
+    "Startwert (N0)", 
+    value=0.0,
+    help="Anzahl Kunden vor Beginn der Zeitrechnung (t=0)."
+)
 
-forecast_years = st.sidebar.slider("Prognose-Zeitraum (Jahre)", 1, 20, 10)
+forecast_years = st.sidebar.slider(
+    "Prognose-Zeitraum (Jahre)", 1, 20, 10,
+    help="Wie weit soll in die Zukunft simuliert werden?"
+)
 
 # ==============================================================================
-# 2. DATENEINGABE
+# 2. DATENEINGABE (COPY & PASTE)
 # ==============================================================================
 st.header("2. Historische Daten (Input)")
-st.markdown("Kopiere deine Daten aus Excel und füge sie unten ein (`Strg+V` in die erste Zelle).")
+st.markdown("""
+**Anleitung:** Kopiere deine Kundenzahlen (Active Base) aus Excel und füge sie unten in die Spalte **'Kundenanzahl (Ist)'** ein.
+*Klicke dazu in die erste Zelle und drücke `Strg+V`.*
+""")
 
 if 'df_input' not in st.session_state:
     st.session_state.df_input = pd.DataFrame([{"Periode": 1, "Kundenanzahl (Ist)": 0}])
 
 edited_df = st.data_editor(
     st.session_state.df_input, 
-    num_rows="dynamic",
+    num_rows="dynamic",             # Erlaubt Hinzufügen von Zeilen beim Pasten
     use_container_width=True,
     hide_index=True,
     column_config={
@@ -70,11 +93,15 @@ edited_df = st.data_editor(
     key="editor"
 )
 
-# Daten reinigen
+# --- LOGIK: DATEN BEREINIGEN ---
+# Leere Zeilen entfernen
 df_clean = edited_df.dropna(how='all')
+
+# Automatische Nummerierung der Perioden (falls User nur Zahlen pastet)
 if not df_clean.empty:
     df_clean = df_clean.sort_values("Periode").reset_index(drop=True)
-    df_clean["Periode"] = range(1, len(df_clean) + 1) # Auto-Numbering
+    # Wir überschreiben die Periode sicherheitshalber mit 1, 2, 3...
+    df_clean["Periode"] = range(1, len(df_clean) + 1)
 
 actual_sales = df_clean["Kundenanzahl (Ist)"].values
 periods = df_clean["Periode"].values
@@ -84,6 +111,7 @@ periods = df_clean["Periode"].values
 # ==============================================================================
 
 def bass_recursive_step(n_prev, p, q, M, C):
+    """Kern-Formel für einen Zeitschritt."""
     retention = n_prev * (1 - C)
     market_penetration = n_prev / M
     adoption_rate = p + (q * market_penetration)
@@ -93,6 +121,7 @@ def bass_recursive_step(n_prev, p, q, M, C):
     return retention + new_customers
 
 def objective_function(params, actual_data, M, C, n_start):
+    """Zielfunktion für den Solver (Minimierung SSE)."""
     p, q = params
     error = 0
     current_n = n_start
@@ -102,18 +131,24 @@ def objective_function(params, actual_data, M, C, n_start):
         current_n = predicted_n 
     return error
 
-# State Management für Ergebnisse
+# State Management (damit Ergebnisse beim Slider-Bewegen bleiben)
 if 'solver_result' not in st.session_state:
     st.session_state.solver_result = None
 
-# Button zum Starten des Solvers
-if st.button("🚀 Modell berechnen", type="primary"):
+# Button zum Starten
+solve_col1, solve_col2 = st.columns([1,3])
+with solve_col1:
+    st.write("###")
+    calc_button = st.button("🚀 Modell berechnen", type="primary", use_container_width=True)
+
+if calc_button:
     if len(actual_sales) < 3:
-        st.error("Bitte mindestens 3 Datenpunkte eingeben.")
+        st.error("⚠️ Zu wenige Datenpunkte. Bitte gib mindestens 3 Perioden ein.")
     elif np.any(actual_sales > M):
-        st.error(f"Datenpunkt größer als Marktpotenzial M ({M}).")
+        st.error(f"⚠️ Unlogische Daten: Ein Wert ist größer als das Marktpotenzial M ({M}).")
     else:
-        with st.spinner("Optimiere Parameter..."):
+        with st.spinner("Solver optimiert Parameter..."):
+            # L-BFGS-B Algorithmus mit Bounds (0 bis 1)
             result = minimize(
                 objective_function, [0.03, 0.38], args=(actual_sales, M, C, N0),
                 bounds=[(0.0, 1.0), (0.0, 1.0)], method='L-BFGS-B'
@@ -126,7 +161,7 @@ if st.button("🚀 Modell berechnen", type="primary"):
                 st.error("Keine Lösung gefunden.")
 
 # ==============================================================================
-# 4. VISUALISIERUNG (KOMBINIERT)
+# 4. ERGEBNISSE & VISUALISIERUNG
 # ==============================================================================
 
 if st.session_state.solver_result:
@@ -136,12 +171,12 @@ if st.session_state.solver_result:
     st.markdown("---")
     st.header("3. Ergebnis & Simulation")
     
-    # Metriken anzeigen
+    # A) Metriken anzeigen
     col1, col2, col3 = st.columns(3)
-    col1.metric("Innovation (p)", f"{p_opt:.5f}")
-    col2.metric("Imitation (q)", f"{q_opt:.5f}")
+    col1.metric("Innovation (p)", f"{p_opt:.5f}", help="Startgeschwindigkeit")
+    col2.metric("Imitation (q)", f"{q_opt:.5f}", help="Viralität / S-Kurven Krümmung")
     
-    # RMSE berechnen (nur auf Historie)
+    # RMSE (Fehler) berechnen
     model_check = []
     curr = N0
     for _ in periods:
@@ -149,18 +184,33 @@ if st.session_state.solver_result:
         model_check.append(nxt)
         curr = nxt
     rmse = np.sqrt(np.mean((actual_sales - model_check)**2))
-    col3.metric("RMSE (Fehler)", f"± {rmse:.0f}")
+    col3.metric("RMSE (Fehler)", f"± {rmse:.0f}", help="Durchschnittliche Abweichung Kundenanzahl")
+
+    # B) Automatische Interpretation (Linear vs. S-Kurve)
+    if q_opt < 0.001:
+        st.warning("""
+        ⚠️ **Interpretation: Lineares Wachstum erkannt!**
+        Der Parameter **q** ist nahe 0. Das bedeutet, es gibt aktuell **keinen viralen Effekt**. 
+        Das Wachstum wird fast nur durch externe Maßnahmen (p) getrieben. Dies entspricht oft der 'Standard'-Strategie ohne Netzwerkeffekte.
+        """)
+    elif q_opt > p_opt * 5:
+        st.success("""
+        🚀 **Interpretation: Virales Wachstum erkannt!**
+        Der Parameter **q** ist signifikant höher als **p**. Das deutet auf eine klassische S-Kurve und funktionierende Mundpropaganda hin.
+        """)
 
     # --- SIMULATIONS EINSTELLUNGEN ---
     with st.expander("⚙️ Einstellungen für Monte-Carlo Simulation (Volatilität)", expanded=True):
+        st.caption("Hier kannst du einstellen, wie unsicher die Zukunftsparameter sind (Standardabweichung in %).")
         sc1, sc2, sc3 = st.columns(3)
         vol_p = sc1.slider("Unsicherheit p (%)", 0, 50, 20)
         vol_q = sc2.slider("Unsicherheit q (%)", 0, 50, 20)
         vol_c = sc3.slider("Unsicherheit Churn (%)", 0, 50, 20)
-        iterations = 1000 # Fixiert für Performance oder auch Slider
+        iterations = 1000 # Fixiert für Performance
 
-    # --- BERECHNUNG: SOLVER KURVE & SIMULATION ---
-    # Zeitachse
+    # --- BERECHNUNG: PROGNOSE & SIMULATION ---
+    
+    # Zeitachse (Historie + Zukunft)
     total_periods = int(max(periods) + forecast_years)
     timeline = list(range(1, total_periods + 1))
     
@@ -173,14 +223,15 @@ if st.session_state.solver_result:
         curr = nxt
 
     # 2. Monte Carlo Simulation (Probabilistisch)
+    # Wir generieren 1000 Varianten von p, q, c
     np.random.seed(42)
-    # Parameter Arrays generieren
     ps = np.random.normal(p_opt, p_opt * (vol_p/100), iterations).clip(0, 1)
     qs = np.random.normal(q_opt, q_opt * (vol_q/100), iterations).clip(0, 1)
     cs = np.random.normal(C, C * (vol_c/100), iterations).clip(0, 1)
 
     sim_matrix = np.zeros((iterations, len(timeline)))
     
+    # Simulations-Schleife
     for i in range(iterations):
         curr_sim = N0
         for t_idx, _ in enumerate(timeline):
@@ -188,7 +239,7 @@ if st.session_state.solver_result:
             sim_matrix[i, t_idx] = nxt_sim
             curr_sim = nxt_sim
     
-    # Perzentile berechnen
+    # Perzentile berechnen (5% = Worst Case, 95% = Best Case)
     p05 = np.percentile(sim_matrix, 5, axis=0)
     p95 = np.percentile(sim_matrix, 95, axis=0)
 
@@ -196,18 +247,18 @@ if st.session_state.solver_result:
     fig = go.Figure()
 
     # A) Simulations-Trichter (Fan Chart)
-    # Untere Grenze (unsichtbar)
+    # Untere Grenze (unsichtbar, dient als Basis für Fill)
     fig.add_trace(go.Scatter(
         x=timeline, y=p05,
         mode='lines', line=dict(width=0),
         showlegend=False, hoverinfo='skip'
     ))
-    # Obere Grenze (gefüllt)
+    # Obere Grenze (gefüllt bis zur unteren Grenze)
     fig.add_trace(go.Scatter(
         x=timeline, y=p95,
         mode='lines', line=dict(width=0),
         fill='tonexty', fillcolor='rgba(255, 140, 0, 0.2)', # Orange transparent
-        name='Simulations-Bereich (90%)',
+        name='Risiko-Bereich (90% CI)',
         hoverinfo='skip'
     ))
 
@@ -227,11 +278,11 @@ if st.session_state.solver_result:
         marker=dict(color='red', size=10, symbol='circle')
     ))
 
-    # D) Marktpotenzial
+    # D) Marktpotenzial Linie
     fig.add_hline(y=M, line_dash="dot", annotation_text=f"Marktpotenzial ({M:,.0f})")
 
     fig.update_layout(
-        title="Integrierte Analyse: Historie, Prognose & Risiko",
+        title="Integrierte Analyse: Historie, Modell & Risiko",
         xaxis_title="Periode (t)",
         yaxis_title="Aktive Kunden N(t)",
         template="plotly_white",
@@ -241,12 +292,12 @@ if st.session_state.solver_result:
 
     st.plotly_chart(fig, use_container_width=True)
     
-    # Download Button für Daten
+    # Export Button
     df_export = pd.DataFrame({
         "Periode": timeline,
         "Best_Fit": best_fit_vals,
-        "Sim_Worst_Case": p05,
-        "Sim_Best_Case": p95
+        "Sim_Worst_Case_5%": p05,
+        "Sim_Best_Case_95%": p95
     })
     csv = df_export.to_csv(index=False).encode('utf-8')
-    st.download_button("📥 Simulations-Daten herunterladen", csv, "bass_simulation.csv", "text/csv")
+    st.download_button("📥 Simulations-Daten herunterladen (CSV)", csv, "bass_simulation.csv", "text/csv")
