@@ -12,7 +12,7 @@ st.set_page_config(page_title="Bass Model: Solver & Simulation Unified", layout=
 st.title("📊 Synthetisches Bass-Modell: Analyse & Prognose")
 st.markdown("""
 Dieses Tool dient der **Kalibrierung (Solver)** und **Risiko-Analyse (Monte Carlo)** von Markteintrittsstrategien im B2B-Umfeld.
-Es kombiniert historische Daten mit stochastischen Zukunftsszenarien.
+Es kombiniert historische Daten mit stochastischen Zukunftsszenarien und prüft auf Linearität.
 """)
 
 # --- GLOSSAR (Ausklappbar) ---
@@ -27,16 +27,15 @@ with st.expander("ℹ️  Definitionen, Formel & Abkürzungen anzeigen"):
     st.markdown("""
     ### 2. Glossar der Variablen
     * **$N(t)$ (Active Base):** Die Anzahl der aktiven Kunden am Ende der Periode.
-    * **$M$ (Marktpotenzial):** "Serviceable Obtainable Market". Die theoretische Obergrenze.
-    * **$C$ (Churn Rate):** Die Abwanderungsquote pro Periode (z.B. $0.10 = 10\%$).
-    * **$p$ (Innovation):** Koeffizient für externe Einflüsse (Werbung/Initialkäufe).
-    * **$q$ (Imitation):** Koeffizient für interne Einflüsse (Mundpropaganda/Viralität).
+    * **$M$ (Marktpotenzial):** "Serviceable Obtainable Market". Die theoretische Obergrenze[cite: 145].
+    * **$C$ (Churn Rate):** Die Abwanderungsquote pro Periode (z.B. $0.10 = 10\%$)[cite: 146].
+    * **$p$ (Innovation):** Koeffizient für externe Einflüsse (Werbung/Initialkäufe)[cite: 147].
+    * **$q$ (Imitation):** Koeffizient für interne Einflüsse (Mundpropaganda/Viralität)[cite: 148].
     
     ### 3. Statistische Gütekriterien
-    * **SSE (Sum of Squared Errors):** Die Summe der quadrierten Abweichungen. Dies ist der Wert, den der Solver minimiert.
+    * **$R^2$ (Bestimmtheitsmaß):** Prüft, ob die Daten einer geraden Linie folgen (Linearität). Wenn $R^2 > 0.98$, liegt meist kein viraler Effekt vor.
     * **RMSE (Root Mean Squared Error):** Die durchschnittliche Abweichung der Modell-Linie von den echten Datenpunkten. 
-      * *Beispiel:* Ein RMSE von 50 bedeutet, das Modell liegt im Schnitt um 50 Kunden daneben.
-    * **95% CI (Confidence Interval):** Der "Risiko-Trichter". In der Simulation landen 95% aller möglichen Zukunftsszenarien in diesem Bereich.
+    * **95% CI (Confidence Interval):** Der "Risiko-Trichter". In der Simulation landen 95% aller möglichen Zukunftsszenarien in diesem Bereich (vgl. Abb. 2 der Arbeit [cite: 271]).
     """)
 
 st.markdown("---")
@@ -75,7 +74,7 @@ forecast_years = st.sidebar.slider(
 st.header("2. Historische Daten (Input)")
 st.markdown("""
 **Anleitung:** Kopiere deine Kundenzahlen (Active Base) aus Excel und füge sie unten in die Spalte **'Kundenanzahl (Ist)'** ein.
-*Klicke dazu in die erste Zelle und drücke `Strg+V`.*
+*Klicke dazu in die erste Zelle (Zeile 1) und drücke `Strg+V`.*
 """)
 
 if 'df_input' not in st.session_state:
@@ -111,7 +110,7 @@ periods = df_clean["Periode"].values
 # ==============================================================================
 
 def bass_recursive_step(n_prev, p, q, M, C):
-    """Kern-Formel für einen Zeitschritt."""
+    """Kern-Formel für einen Zeitschritt (Synthesized Model)."""
     retention = n_prev * (1 - C)
     market_penetration = n_prev / M
     adoption_rate = p + (q * market_penetration)
@@ -186,17 +185,33 @@ if st.session_state.solver_result:
     rmse = np.sqrt(np.mean((actual_sales - model_check)**2))
     col3.metric("RMSE (Fehler)", f"± {rmse:.0f}", help="Durchschnittliche Abweichung Kundenanzahl")
 
-    # B) Automatische Interpretation (Linear vs. S-Kurve)
-    if q_opt < 0.001:
-        st.warning("""
-        ⚠️ **Interpretation: Lineares Wachstum erkannt!**
-        Der Parameter **q** ist nahe 0. Das bedeutet, es gibt aktuell **keinen viralen Effekt**. 
-        Das Wachstum wird fast nur durch externe Maßnahmen (p) getrieben. Dies entspricht oft der 'Standard'-Strategie ohne Netzwerkeffekte.
+    # B) INTELLIGENTE INTERPRETATION (LINEAR VS. VIRAL)
+    
+    # 1. Linear Check (R^2 Berechnung)
+    slope, intercept = np.polyfit(periods, actual_sales, 1)
+    linear_trend = slope * periods + intercept
+    ss_res = np.sum((actual_sales - linear_trend) ** 2)
+    ss_tot = np.sum((actual_sales - np.mean(actual_sales)) ** 2)
+    r_squared = 1 - (ss_res / ss_tot) if ss_tot != 0 else 0
+
+    st.write("### 4. Interpretation der Wachstumsphase")
+    
+    if r_squared > 0.98:
+        st.warning(f"""
+        ⚠️ **Diagnose: Lineares Wachstum ($R^2$ = {r_squared:.4f})**
+        
+        Die Daten zeigen eine **fast perfekte gerade Linie**. Der Solver hat zwar Werte berechnet, aber mathematisch liegt **kein viraler Effekt** vor.
+        Dies deutet auf eine reine 'Sales-Push'-Phase hin (Standard Strategy / Option A), bei der jeder neue Kunde 'manuell' gewonnen wird, ohne dass das Schwungrad (Flywheel) der Mundpropaganda greift.
         """)
-    elif q_opt > p_opt * 5:
+    elif q_opt < 0.001:
+        st.info("""
+        ℹ️ **Diagnose: Kein Viral-Effekt**
+        Der Parameter **q** ist nahe 0. Das Wachstum wird primär durch Innovation (Werbung/Push) getrieben.
+        """)
+    elif q_opt > p_opt * 3:
         st.success("""
-        🚀 **Interpretation: Virales Wachstum erkannt!**
-        Der Parameter **q** ist signifikant höher als **p**. Das deutet auf eine klassische S-Kurve und funktionierende Mundpropaganda hin.
+        🚀 **Diagnose: Virales Wachstum erkannt!**
+        Der Parameter **q** (Imitation) ist signifikant stärker als **p**, was auf funktionierende Mundpropaganda oder Netzwerkeffekte hindeutet (typische S-Kurve).
         """)
 
     # --- SIMULATIONS EINSTELLUNGEN ---
@@ -222,8 +237,8 @@ if st.session_state.solver_result:
         best_fit_vals.append(nxt)
         curr = nxt
 
-    # 2. Monte Carlo Simulation (Probabilistisch)
-    # Wir generieren 1000 Varianten von p, q, c
+    # 2. Monte Carlo Simulation (Probabilistisch) 
+    # Wir generieren 1000 Varianten von p, q, c basierend auf der Volatilität
     np.random.seed(42)
     ps = np.random.normal(p_opt, p_opt * (vol_p/100), iterations).clip(0, 1)
     qs = np.random.normal(q_opt, q_opt * (vol_q/100), iterations).clip(0, 1)
@@ -239,7 +254,7 @@ if st.session_state.solver_result:
             sim_matrix[i, t_idx] = nxt_sim
             curr_sim = nxt_sim
     
-    # Perzentile berechnen (5% = Worst Case, 95% = Best Case)
+    # Perzentile berechnen (5% = Worst Case, 95% = Best Case) für das Fan Chart
     p05 = np.percentile(sim_matrix, 5, axis=0)
     p95 = np.percentile(sim_matrix, 95, axis=0)
 
